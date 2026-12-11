@@ -1,0 +1,2 @@
+# ESP-IDF v6.1. The target-specific defaults reproduce the tested configuration.
+CONFIG_IDF_TARGET="esp32c6"
