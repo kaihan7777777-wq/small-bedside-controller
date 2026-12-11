@@ -1,7 +1,127 @@
-#include "driver/gpio.h"
 #include "stdio.h"
+#include "string.h"
+#include "freertos/FreeRTOS.h"
+#include "driver/usb_serial_jtag.h"
+#include "freertos/task.h"
+#include "Device_core.h"
+
+#define CMD_TEXT_OFF "OFF"
+#define CMD_TEXT_ON "ON"
+#define CMD_TEXT_ERRO "ERROR"
+
+
+static void input_feed_byte(uint8_t byte)
+{
+    static uint8_t line[31];
+    static size_t len = 0;
+    static bool too_long = false;
+
+    if (byte == '\r' || byte == '\n')
+    {
+        if (len == 0)
+        {
+            return;
+        }
+        if (too_long)
+        {
+            puts("ERR LINE_TOO_LONG");
+        }
+        else if (len == 3 && memcmp(line, CMD_TEXT_OFF, 3) == 0)
+        {
+
+            puts("PARSED OFF");
+
+            if (device_core_submit(APP_CMD_OFF) == pdPASS)
+            {
+                puts("QUEUED OFF");
+            }
+            else
+            {
+                puts("QUEUE_FULL OFF");
+            }
+        }
+        else if (len == 2 && memcmp(line, CMD_TEXT_ON, 2) == 0)
+        {
+
+            puts("PARSED ON");
+
+            if (device_core_submit(APP_CMD_ON) == pdPASS)
+            {
+                puts("QUEUED ON");
+            }
+            else
+            {
+                puts("QUEUE_FULL ON");
+            }
+        }
+        else if (len == 5 && memcmp(line, "DRAIN", 5) == 0)
+        {
+            app_cmd_t cmd;
+            while (device_core_debug_try_pop(&cmd) == pdPASS)
+            {
+                printf("POP %u\n", (unsigned)cmd);
+            }
+            puts("QUEUE_EMPTY");
+        }
+        else if (len > 0)
+        {
+            printf("UNKNOWN len=%u\n", (unsigned)len);
+        }
+
+        len = 0;
+        too_long = false;
+        return;
+    }
+
+    if (len < sizeof(line))
+    {
+        line[len++] = byte;
+    }
+    else
+    {
+        too_long = true;
+    }
+}
 
 void app_main(void)
 {
+    if (device_core_init() != pdPASS)
+    {
+        printf("设备初始化失败\n");
+        return;
+    }
 
+    app_cmd_t cmd = APP_CMD_ON;
+
+    BaseType_t result = device_core_submit(cmd);
+
+    if (result == pdPASS)
+    {
+        printf("命令已入队:%d\n", (int)cmd);
+    }
+    else
+    {
+        printf("队列满，命令未入队\n");
+    }
+
+    usb_serial_jtag_driver_config_t config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    if (!usb_serial_jtag_is_driver_installed())
+    {
+        ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
+    }
+
+    uint8_t bytes[16];
+    for (;;)
+    {
+        int count = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), 0);
+        for (int i = 0; i < count; ++i)
+        {
+            printf("RX %02X\n", (unsigned)bytes[i]);
+            input_feed_byte(bytes[i]);
+        }
+        uint32_t now_ms = pdTICKS_TO_MS(xTaskGetTickCount());
+        device_step(now_ms);
+        indicator_step(now_ms);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
