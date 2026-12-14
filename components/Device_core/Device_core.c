@@ -42,7 +42,7 @@ void device_step(uint32_t now_ms)
     {
         if (servo_get_status() == SERVO_READY)
         {
-            printf("DONE %u\n", (unsigned)s_active_cmd);
+            //printf("DONE %u\n", (unsigned)s_active_cmd);
             s_has_active_cmd = false;
         }
         return;
@@ -74,7 +74,7 @@ void device_step(uint32_t now_ms)
         xQueueReceive(s_cmd_queue, &s_active_cmd, 0);
         s_has_active_cmd = true;
         s_active_start_ms = now_ms;
-        printf("START %u\n", (unsigned)s_active_cmd);
+        //printf("START %u\n", (unsigned)s_active_cmd);
     }
 }
 
