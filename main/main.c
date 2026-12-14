@@ -4,11 +4,11 @@
 #include "driver/usb_serial_jtag.h"
 #include "freertos/task.h"
 #include "Device_core.h"
+#include "esp_timer.h"
 
 #define CMD_TEXT_OFF "OFF"
 #define CMD_TEXT_ON "ON"
 #define CMD_TEXT_ERRO "ERROR"
-
 
 static void input_feed_byte(uint8_t byte)
 {
@@ -119,9 +119,49 @@ void app_main(void)
             printf("RX %02X\n", (unsigned)bytes[i]);
             input_feed_byte(bytes[i]);
         }
+        static uint32_t step_count = 0;
+        static int64_t step_sum_us = 0;
+        static int64_t step_max_us = 0;
+
+        // 业务时间
         uint32_t now_ms = pdTICKS_TO_MS(xTaskGetTickCount());
+
+        // 测量起点
+        int64_t start_us = esp_timer_get_time();
+
         device_step(now_ms);
+
+        // 测量终点
+        int64_t elapsed_us = esp_timer_get_time() - start_us;
+
         indicator_step(now_ms);
+
+        // 累计统计
+        step_count++;
+        step_sum_us += elapsed_us;
+
+        // 更新最大值
+        if (elapsed_us > step_max_us)
+        {
+            step_max_us = elapsed_us;
+        }
+
+        // 每100次输出一次
+        if (step_count >= 100u)
+        {
+            int64_t step_avg_us = step_sum_us / step_count;
+
+            printf("STEP n=%u avg=%lld us max=%lld us\n",
+                   (unsigned)step_count,
+                   (long long)step_avg_us,
+                   (long long)step_max_us);
+
+            // 开始下一批统计
+            step_count = 0;
+            step_sum_us = 0;
+            step_max_us = 0;
+        }
+
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
