@@ -5,10 +5,13 @@
 #include "freertos/task.h"
 #include "Device_core.h"
 #include "esp_timer.h"
+#include "Servo_driver.h"
 
 #define CMD_TEXT_OFF "OFF"
 #define CMD_TEXT_ON "ON"
 #define CMD_TEXT_ERRO "ERROR"
+
+#define RUN_SERVO_WRAP_TEST 0
 
 static void input_feed_byte(uint8_t byte)
 {
@@ -54,6 +57,33 @@ static void input_feed_byte(uint8_t byte)
                 puts("QUEUE_FULL ON");
             }
         }
+        else if (len == 7 &&
+                 memcmp(line, "RECOVER", 7) == 0)
+        {
+            puts("PARSED RECOVER");
+
+            if (device_core_recover() == pdPASS)
+            {
+                puts("RECOVER OK");
+            }
+            else
+            {
+                puts("RECOVER REJECTED");
+            }
+        }
+        else if (len == 6 && memcmp(line, "STATUS", 6) == 0)
+        {
+            puts("PARSED STATUS");
+
+            // 1. 调用 L4 接口获取状态快照
+            device_status_t device_status = device_core_get_status();
+            // 2. 一次性打印四个状态成员
+            printf("pending=%u, active=%u, unfinished=%u, fault=%u\n",
+                   (unsigned)device_status.pending,
+                   (unsigned)device_status.active,
+                   (unsigned)device_status.unfinished,
+                   (unsigned)device_status.fault);
+        }
         else if (len == 5 && memcmp(line, "DRAIN", 5) == 0)
         {
             app_cmd_t cmd;
@@ -83,8 +113,72 @@ static void input_feed_byte(uint8_t byte)
     }
 }
 
+static void test_servo_step(uint32_t now_ms)
+{
+    servo_state_t before = servo_get_status();
+
+    servo_step(now_ms);
+
+    servo_state_t after = servo_get_status();
+
+    printf("now=0x%08X  state=%d -> %d\n",
+           (unsigned int)now_ms,
+           before,
+           after);
+}
+
+static void test_servo_wrap(void)
+{
+    printf("===== WRAP TEST START =====\n");
+
+    if (servo_press_start(SERVO_PRESS_LEFT) != SERVO_START_ACCEPTED)
+    {
+        printf("START FAILED\n");
+        return;
+    }
+
+    test_servo_step(0xFFFFFFF0u);
+    test_servo_step(0x00000000u);
+    test_servo_step(0x000000B7u);
+    test_servo_step(0x000000B8u);
+    test_servo_step(0x0000011Bu);
+    test_servo_step(0x0000011Cu);
+
+    printf("===== WRAP TEST END =====\n");
+}
+
+static void test_servo_late(void)
+{
+    printf("===== LATE TEST START =====\n");
+
+    if (servo_press_start(SERVO_PRESS_LEFT) != SERVO_START_ACCEPTED)
+    {
+        printf("START FAILED\n");
+        return;
+    }
+
+    test_servo_step(0xFFFFFFF0u);
+    test_servo_step(0x000000B7u);
+    test_servo_step(0x000000C2u);
+    test_servo_step(0x0000011Cu);
+    test_servo_step(0x00000125u);
+    test_servo_step(0x00000126u);
+
+    printf("===== LATE TEST END =====\n");
+}
+
 void app_main(void)
 {
+    if (RUN_SERVO_WRAP_TEST)
+    {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+
+        test_servo_wrap();
+        test_servo_late();
+
+        return;
+    }
+
     if (device_core_init() != pdPASS)
     {
         printf("设备初始化失败\n");
